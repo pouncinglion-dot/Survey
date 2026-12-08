@@ -3,6 +3,9 @@ const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbykKouEY3W5JJwr
 
 const GROUP = document.body.dataset.group;
 const GROUP_NAME = document.body.dataset.name;
+const ALL_GROUPS = GROUP === "*";
+// Only responses on or after this date (YYYY-MM-DD) are counted; blank counts everything.
+const SINCE = (document.body.dataset.since || "").trim();
 const MAX_SCORE = 4;
 const EARLY_RESULTS_BELOW = 10;
 const SELF_RATINGS = ["Strong", "Fairly strong", "Average", "Fairly weak", "Weak"];
@@ -53,7 +56,8 @@ function showLoading() {
 }
 
 function quizHref() {
-  return "index.html?" + document.body.dataset.quizQuery;
+  const query = document.body.dataset.quizQuery;
+  return query ? "index.html?" + query : "index.html";
 }
 
 function renderEmpty() {
@@ -61,7 +65,7 @@ function renderEmpty() {
   link.href = quizHref();
   showStatus([
     el("h2", null, "No responses yet"),
-    el("p", null, `Results will appear here as people from ${GROUP_NAME} take the quiz.`),
+    el("p", null, ALL_GROUPS ? "Results will appear here as people take the quiz." : `Results will appear here as people from ${GROUP_NAME} take the quiz.`),
     link
   ]);
 }
@@ -105,7 +109,7 @@ function renderKpis(data) {
 
   const kpis = document.getElementById("sc-kpis");
   kpis.replaceChildren(
-    kpi("Responses", String(n), `from ${GROUP_NAME}`),
+    kpi("Responses", String(n), ALL_GROUPS ? "all groups" : `from ${GROUP_NAME}`),
     kpi("Average score", `${(totalScore / n).toFixed(1)} / ${MAX_SCORE}`, `${Math.round((totalScore / (n * MAX_SCORE)) * 100)}% correct`),
     kpi("Perfect scores", String(perfect), `${Math.round((perfect / n) * 100)}% of responses`),
     kpi("Latest response", last ? last.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—", last ? String(last.getFullYear()) : "")
@@ -131,6 +135,20 @@ function renderSelfRatings(data) {
       const avg = r.scoreSum / r.n;
       return barRow(rating, avg / MAX_SCORE, `${avg.toFixed(1)} avg · ${r.n}`, true);
     })
+  );
+}
+
+function renderGroups(data) {
+  const wrap = document.getElementById("sc-groups");
+  if (!wrap || !data.groups) return;
+  wrap.replaceChildren(
+    ...data.groups
+      .slice()
+      .sort((a, b) => b.n - a.n)
+      .map((g) => {
+        const avg = g.scoreSum / g.n;
+        return barRow(g.name, avg / MAX_SCORE, `${avg.toFixed(1)} avg · ${g.n}`, false);
+      })
   );
 }
 
@@ -200,6 +218,7 @@ function render(data) {
   }
 
   renderKpis(data);
+  renderGroups(data);
   renderScores(data);
   renderSelfRatings(data);
   renderQuestions(data);
@@ -208,13 +227,29 @@ function render(data) {
 async function load() {
   showLoading();
   try {
-    const response = await fetch(`${APPS_SCRIPT_URL}?group=${encodeURIComponent(GROUP)}`);
+    let url = `${APPS_SCRIPT_URL}?group=${encodeURIComponent(GROUP)}`;
+    if (SINCE) url += `&since=${encodeURIComponent(SINCE)}`;
+    const response = await fetch(url);
     if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-    render(await response.json());
+    const data = await response.json();
+    // An out-of-date Apps Script ignores these options; fail rather than show wrong numbers.
+    if (ALL_GROUPS && !data.groups) throw new Error("Apps Script needs redeploying");
+    if (SINCE && data.since !== SINCE) throw new Error("Start date was not applied");
+    render(data);
   } catch (err) {
     renderError();
   }
 }
 
+function showSinceLine() {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(SINCE);
+  if (!m) return;
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const line = document.getElementById("sc-since");
+  line.textContent = "Responses since " + date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  line.hidden = false;
+}
+
 document.getElementById("sc-quiz-link").href = quizHref();
+showSinceLine();
 load();
